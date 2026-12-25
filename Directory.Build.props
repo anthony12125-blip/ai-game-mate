@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <Product>AI Game Mate</Product>
+    <Authors>AI Empanada (idea and design), Claude by Anthropic (code)</Authors>
+    <Company>AI Empanada</Company>
+    <Copyright>Idea and design by AI Empanada. Code written 100% by Claude.</Copyright>
+    <!-- keeps the builder's own folder names out of the program -->
+    <PathMap>$(MSBuildThisFileDirectory)=/aigamemate/</PathMap>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+</Project>

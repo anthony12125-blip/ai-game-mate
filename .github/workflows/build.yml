@@ -1,0 +1,64 @@
+name: Build and test on Windows
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Tests
+        run: dotnet test tests/GameMate.Tests --nologo
+        env:
+          LIVE_SPEECH: "1"
+      - name: Build the one-file program
+        run: dotnet publish src/GameMate.App -c Release -o out
+      - name: Run the real program and check itself
+        shell: pwsh
+        run: |
+          $p = Start-Process "out/AI Game Mate.exe" -ArgumentList "--selftest", "$PWD/selftest" -PassThru
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Host "took too long" }
+          Get-Content selftest/report.txt
+          Get-Content "$env:LOCALAPPDATA/AI Game Mate/log.txt" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { exit 1 }
+      - name: Fingerprint
+        shell: pwsh
+        run: (Get-FileHash "out/AI Game Mate.exe" -Algorithm SHA256).Hash.ToLower() + "  AI Game Mate.exe" | Tee-Object out/sha256.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest
+          path: selftest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AI-Game-Mate
+          path: |
+            out/AI Game Mate.exe
+            out/sha256.txt
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AI-Game-Mate
+      - run: |
+          mv "AI Game Mate.exe" AI-Game-Mate.exe
+          sed -i 's/AI Game Mate.exe/AI-Game-Mate.exe/' sha256.txt
+          gh release create "$GITHUB_REF_NAME" AI-Game-Mate.exe sha256.txt --repo "$GITHUB_REPOSITORY" --title "AI Game Mate $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
