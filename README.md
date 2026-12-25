@@ -4,7 +4,11 @@
 
 A little AI friend that floats over your PC game. Press one button and it looks at your screen, listens to your question, and talks back. It never plays for you.
 
-**Idea and design by AI Empanada. Code written 100% by Claude.** Free and open source.
+**Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).** Free and open source.
+
+## Build it with your own AI
+
+Give your coding assistant [the standalone build guide](docs/BUILD-WITH-AI.md). It includes a prompt, a complete feature specification, pinned downloads and tests for a new implementation. If you have this repository, [build the existing source](docs/BUILDING.md) for the same app.
 
 ## Get it
 
@@ -22,7 +26,9 @@ Needs 64-bit Windows 10 (version 2004 or newer) or Windows 11.
 | **Hold F8 and talk** | Answers your question about what is on screen |
 | **Press again** | Stops talking |
 
-It only speaks when you press the button. You can change the button to any key, mouse button or controller button.
+While the app is thinking or speaking, press once to stop. Release the button before asking something new.
+
+Use most keyboard keys, the middle or side mouse buttons, or digital buttons on the first XInput controller. Escape cancels reassignment. The left and right mouse buttons, Windows keys and analog triggers are unavailable.
 
 ## Bring your own AI
 
@@ -46,8 +52,10 @@ Pick a model that can see pictures. API keys are billed by their company, by use
 ## Privacy
 
 - Your voice is turned into words on your PC. The sound is never saved or sent.
-- One picture of your screen, your question as text, that game's notes and the last few answers go to the AI **you** picked, only when you press the button. The picture is not kept by the app.
-- Keys are encrypted by Windows for your user account.
+- When you ask, the selected AI receives your question as text, the app or game name, your chosen personality, game notes and recent conversation with that AI. The game name comes from its process, so a private window caption stays out of the text.
+- If **Let me see the screen** is on, one picture of the entire active monitor also goes to that AI. During normal play, the app keeps it in memory only. Changing AI or turning pictures off cancels the pending question. It cannot recall a request already sent.
+- The last eight exchanges per game and provider are stored as local text. Only the past 12 hours are included in new questions. Custom services have separate histories by address. Switching accounts within one service uses the same history. Use **Game notes → Forget it all** to erase local history. This leaves your notes and any provider records alone.
+- Windows encrypts saved keys for your user account. Custom keys are tied to the service address, including its path. When upgrading, enter any old custom key again after checking the address. Old history without a provider label stays out of new requests.
 - No ads, no tracking, no account with us.
 
 Whatever is on that screen is in the picture, so do not press the button with private things showing.

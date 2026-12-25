@@ -1,4 +1,4 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
 using System.Formats.Tar;
 using System.IO.Compression;
@@ -26,7 +26,9 @@ public sealed record Piece(string Name, string Url, long Bytes, string Sha256, s
         try
         {
             using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-            using (var res = await http.GetAsync(Url, HttpCompletionOption.ResponseHeadersRead, stop))
+            using var headers = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            headers.CancelAfter(TimeSpan.FromSeconds(45));
+            using (var res = await http.GetAsync(Url, HttpCompletionOption.ResponseHeadersRead, headers.Token))
             {
                 res.EnsureSuccessStatusCode();
                 await using var from = await res.Content.ReadAsStreamAsync(stop);

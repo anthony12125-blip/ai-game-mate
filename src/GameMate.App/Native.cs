@@ -1,4 +1,4 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
 using System.Runtime.InteropServices;
 using System.Text;
@@ -18,7 +18,6 @@ static partial class Native
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetWindowPos(nint w, nint after, int x, int y, int cx, int cy, uint flags);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetWindowDisplayAffinity(nint w, uint affinity);
     [LibraryImport("user32.dll")] private static partial uint MapVirtualKeyW(uint code, uint type);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(nint w, StringBuilder s, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetKeyNameTextW(int l, StringBuilder s, int max);
 
     [LibraryImport("user32.dll")] private static partial void keybd_event(byte key, byte scan, uint flags, nuint extra);
@@ -51,7 +50,17 @@ static partial class Native
     /// <summary>Leaves a window out of screen pictures, so the mate does not see itself.</summary>
     public static void HideFromPictures(nint w, bool hide) => SetWindowDisplayAffinity(w, hide ? 0x11u : 0u);
 
-    public static string Title(nint w) { var s = new StringBuilder(300); GetWindowTextW(w, s, s.Capacity); return s.ToString(); }
+    [LibraryImport("kernel32.dll")] private static partial nint OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, uint id);
+    [LibraryImport("kernel32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool CloseHandle(nint h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool QueryFullProcessImageNameW(nint process, uint flags, StringBuilder path, ref uint size);
+
+    /// <summary>Where a program's file is, using the most limited permission Windows has. "" if Windows says no.</summary>
+    public static string ProgramFile(uint id)
+    {
+        var h = OpenProcess(0x1000, false, id); if (h == 0) return "";
+        try { var s = new StringBuilder(1024); var n = (uint)s.Capacity; return QueryFullProcessImageNameW(h, 0, s, ref n) ? s.ToString() : ""; }
+        finally { CloseHandle(h); }
+    }
 
     public static string KeyName(int code)
     {

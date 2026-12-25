@@ -1,4 +1,4 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
 using System.Runtime.InteropServices;
 using SherpaOnnx;
@@ -24,6 +24,8 @@ public sealed class Speech : IDisposable
     readonly Lock speaking = new(), hearing = new(); OfflineTts? tts; Piece? loaded; OfflineRecognizer? ears;
     static int Threads => Math.Clamp(Environment.ProcessorCount / 4, 2, 4);      // leaves the rest of the processor for the game
 
+    volatile bool voiceReady, earsReady;
+    public bool Ready => voiceReady && earsReady;
     static bool library;
     /// <summary>Loads our own copy of the speech library first. Windows ships an older file with the same name, and a failed load must not take the app down.</summary>
     static void LoadLibrary()
@@ -46,7 +48,17 @@ public sealed class Speech : IDisposable
             LoadLibrary(); var c = new OfflineTtsConfig(); c.Model.NumThreads = Threads; c.Model.Provider = "cpu";
             if (pack == Pieces.British) { c.Model.Kokoro.Model = model; c.Model.Kokoro.Voices = voices; c.Model.Kokoro.Tokens = tokens; c.Model.Kokoro.DataDir = data; }
             else { c.Model.Kitten.Model = model; c.Model.Kitten.Voices = voices; c.Model.Kitten.Tokens = tokens; c.Model.Kitten.DataDir = data; }
-            tts?.Dispose(); tts = new OfflineTts(c); loaded = pack; tts.Generate("Ready.", 1, 0);     // the first use is slow, so do it now
+            var next = new OfflineTts(c);
+            try
+            {
+                if (next.Generate("Ready.", 1, 0).Samples is not { Length: > 0 })
+                    throw new FriendlyException("My voice did not start. Try again.");
+            }
+            catch { next.Dispose(); throw; }
+            tts?.Dispose();
+            tts = next;
+            loaded = pack;
+            voiceReady = true;
         }
     }
 
@@ -60,8 +72,9 @@ public sealed class Speech : IDisposable
             c.ModelConfig.Moonshine.Encoder = Path.Combine(dir, "encoder_model.ort"); c.ModelConfig.Moonshine.MergedDecoder = Path.Combine(dir, "decoder_model_merged.ort");
             c.ModelConfig.Tokens = Path.Combine(dir, "tokens.txt"); c.ModelConfig.NumThreads = Threads; c.ModelConfig.Provider = "cpu";
             ears = new OfflineRecognizer(c);
+            try { Hear(new float[16000]); earsReady = true; }
+            catch { ears.Dispose(); ears = null; throw; }
         }
-        Hear(new float[16000]);
     }
 
     /// <summary>Turns one sentence into sound, without the silence at the ends.</summary>
@@ -88,5 +101,9 @@ public sealed class Speech : IDisposable
         }
     }
 
-    public void Dispose() { lock (speaking) tts?.Dispose(); lock (hearing) ears?.Dispose(); }
+    public void Dispose()
+    {
+        lock (speaking) { voiceReady = false; tts?.Dispose(); tts = null; loaded = null; }
+        lock (hearing) { earsReady = false; ears?.Dispose(); ears = null; }
+    }
 }

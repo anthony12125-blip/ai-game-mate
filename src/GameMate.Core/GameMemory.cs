@@ -1,5 +1,6 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -14,10 +15,13 @@ public sealed partial class GameMemory
 {
     const int Keep = 8;
     public sealed record Turn(DateTime When, string Asked, string Said);
+    static readonly Lock Gate = new();
+    static long generation;
+    readonly long loadedAt;
     readonly List<Turn> turns = [];
     public string Game { get; }
     public string NotesFile { get; }
-    string MemoryFile => Path.Combine(Paths.Memory, Safe(Game) + ".json");
+    readonly string memoryFile;
 
     [GeneratedRegex(@"[^\p{L}\p{Nd} ._-]+")] private static partial Regex Odd();
     [GeneratedRegex(@"^(con|prn|aux|nul|com\d|lpt\d)$", RegexOptions.IgnoreCase)] private static partial Regex Reserved();
@@ -29,11 +33,24 @@ public sealed partial class GameMemory
         return s.Length == 0 ? "Unknown game" : Reserved().IsMatch(s) ? s + " game" : s;
     }
 
-    public GameMemory(string game)
+    public GameMemory(string game, string provider = "")
     {
-        Game = Safe(game); NotesFile = Path.Combine(Paths.Notes, Game + ".txt");
-        try { if (File.Exists(MemoryFile)) turns = JsonSerializer.Deserialize<List<Turn>>(File.ReadAllText(MemoryFile)) ?? []; }
-        catch (Exception e) when (e is JsonException or IOException) { Log.Write("memory could not be read: " + e.Message); }
+        Game = Safe(game);
+        NotesFile = Path.Combine(Paths.Notes, Game + ".txt");
+        // Never forward old, unscoped transcripts. Notes are intentionally shared.
+        var id = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(provider + "\n" + Game)));
+        memoryFile = Path.Combine(Paths.Memory, "history-" + id + ".json");
+        lock (Gate)
+        {
+            loadedAt = generation;
+            try
+            {
+                if (File.Exists(memoryFile))
+                    turns = (JsonSerializer.Deserialize<List<Turn>>(File.ReadAllText(memoryFile)) ?? [])
+                        .Where(t => t is { Asked: not null, Said: not null }).TakeLast(Keep).ToList();
+            }
+            catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { Log.Error("reading memory", e); }
+        }
     }
 
     /// <summary>Makes the notes file if there is none yet, and returns its path.</summary>
@@ -59,7 +76,9 @@ public sealed partial class GameMemory
     {
         var b = new StringBuilder().Append("Game: ").AppendLine(Game);
         if (Notes() is { Length: > 0 } n) b.AppendLine().AppendLine("Notes from the player about this game:").AppendLine(n);
-        var recent = turns.Where(t => DateTime.UtcNow - t.When < TimeSpan.FromHours(12)).ToList();
+        List<Turn> recent;
+        lock (Gate) recent = loadedAt == generation
+            ? turns.Where(t => DateTime.UtcNow - t.When < TimeSpan.FromHours(12)).ToList() : [];
         if (recent.Count > 0)
         {
             b.AppendLine().AppendLine("Earlier in this session (do not repeat yourself):");
@@ -74,11 +93,24 @@ public sealed partial class GameMemory
     public void Learn(string asked, string said)
     {
         if (said.Length == 0) return;
-        turns.Add(new(DateTime.UtcNow, asked, said)); if (turns.Count > Keep) turns.RemoveRange(0, turns.Count - Keep);
-        try { File.WriteAllText(MemoryFile, JsonSerializer.Serialize(turns)); } catch (IOException e) { Log.Write("memory not saved: " + e.Message); }
+        lock (Gate)
+        {
+            if (loadedAt != generation) return;
+            turns.Add(new(DateTime.UtcNow, asked, said));
+            if (turns.Count > Keep) turns.RemoveRange(0, turns.Count - Keep);
+            try { File.WriteAllText(memoryFile, JsonSerializer.Serialize(turns)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("saving memory", e); }
+        }
     }
 
-    public static void ForgetAll() { foreach (var f in Directory.GetFiles(Paths.Memory, "*.json")) File.Delete(f); }
+    public static void ForgetAll()
+    {
+        lock (Gate)
+        {
+            generation++;
+            foreach (var f in Directory.GetFiles(Paths.Memory, "*.json")) File.Delete(f);
+        }
+    }
 }
 
 /// <summary>Notes that come with the app. Anyone can add a game here.</summary>
@@ -91,7 +123,7 @@ public static class StarterNotes
         """;
 
     public static string? Known(string game) =>
-        game.Contains("Total War", StringComparison.OrdinalIgnoreCase) || game.Contains("Warhammer II", StringComparison.OrdinalIgnoreCase) || game.Contains("Attila", StringComparison.OrdinalIgnoreCase) ? TotalWar : null;
+        game.Contains("Total War", StringComparison.OrdinalIgnoreCase) || game.Contains("Warhammer II", StringComparison.OrdinalIgnoreCase) || game.Contains("Warhammer2", StringComparison.OrdinalIgnoreCase) || game.Contains("Attila", StringComparison.OrdinalIgnoreCase) ? TotalWar : null;
 
     public static string For(string game) => $"""
         # Notes for {game}

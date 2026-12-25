@@ -8,6 +8,8 @@ AI models know a lot about games, but they do not know *your* game: your goal, y
 
 Lines that start with `#` are ignored. About 6,000 characters are read, so keep it to what matters.
 
+Each game uses its process name. When upgrading from a version that used window titles, open the old notes from the list and copy any notes you want into the new game file. A game’s notes go to whichever AI you choose. Keep personal information out of them.
+
 ## What helps most
 
 - What kind of game it is, and what you are trying to do.

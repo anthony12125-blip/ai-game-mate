@@ -26,10 +26,11 @@ jobs:
       - name: Run the real program and check itself
         shell: pwsh
         run: |
-          $p = Start-Process "out/AI Game Mate.exe" -ArgumentList "--selftest", "$PWD/selftest" -PassThru
+          $env:AIGAMEMATE_HOME = Join-Path $env:RUNNER_TEMP "mate-selftest"
+          $p = Start-Process "out/AI Game Mate.exe" -ArgumentList "--selftest", ('"' + "$PWD/selftest" + '"') -PassThru
           if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Host "took too long" }
           Get-Content selftest/report.txt
-          Get-Content "$env:LOCALAPPDATA/AI Game Mate/log.txt" -ErrorAction SilentlyContinue
+          Get-Content "$env:AIGAMEMATE_HOME/log.txt" -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { exit 1 }
       - name: Fingerprint
         shell: pwsh

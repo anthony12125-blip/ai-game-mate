@@ -1,4 +1,4 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
 using System.Net;
 using System.Text;
@@ -109,7 +109,7 @@ public class ClaudeTests
         using var f = new FakeService(200, "text/event-stream", Reply("end_turn"));
         await using var b = new ClaudeBrain("sk-ant-api03-test", "claude-opus-5-5", f.Address); var t = "";
         await foreach (var p in b.Ask(new("be brief", "hello", [1, 2, 3]), default)) t += p;
-        Console.WriteLine(f.Headers); Assert.Equal("Fall back.", t);
+        Assert.Equal("Fall back.", t);
         using var d = JsonDocument.Parse(f.Body); var r = d.RootElement;
         Assert.Equal("low", r.GetProperty("output_config").GetProperty("effort").GetString()); Assert.Equal("default", r.GetProperty("fallbacks").GetString());
         Assert.Equal("AQID", r.GetProperty("messages")[0].GetProperty("content")[0].GetProperty("source").GetProperty("data").GetString());
@@ -159,20 +159,38 @@ public class KeepingTests
     public void Odd_game_names_stay_in_the_notes_folder(string name)
         => Assert.Equal(Path.GetFullPath(Paths.Notes), Path.GetFullPath(Path.GetDirectoryName(new GameMemory(name).EnsureNotes())!));
 
+    [Theory]
+    [InlineData(@"D:\SteamLibrary\steamapps\common\Total War WARHAMMER II\Warhammer2.exe", "Warhammer", "x", "Warhammer2", "Total War WARHAMMER II")]
+    [InlineData(@"C:\Games\Foo\Foo-Win64-Shipping.exe", "Unreal Engine", "", "Foo-Win64-Shipping", "Foo")]
+    [InlineData(@"C:\Program Files\Epic Games\Some Game\bin\a.exe", null, null, "a", "Some Game")]
+    [InlineData(@"C:\x\hl2.exe", "Half-Life 2", null, "hl2", "Half-Life 2")]
+    [InlineData(@"C:\x\javaw.exe", "OpenJDK Platform 21", "OpenJDK Platform binary", "javaw", "Java game")]
+    [InlineData("", null, null, "Warhammer2", "Warhammer2")]
+    public void Games_get_their_real_names(string path, string? product, string? description, string process, string expected)
+        => Assert.Equal(expected, GameName.Pick(path, product, description, process));
+
+    [Theory, InlineData("Total War WARHAMMER II"), InlineData("Warhammer2"), InlineData("Attila"), InlineData("Total War Attila")]
+    public void Total_War_notes_load(string game) => Assert.Contains("green bars", new GameMemory(game).Ask("", true));
+
     [Fact] public void No_brain_yet_is_explained() => Assert.Contains("Brain", Assert.Throws<FriendlyException>(() => BrainCatalog.Create(new Settings())).Message);
 }
 
 /// <summary>These need the internet or an account, so they only run when asked for.</summary>
+sealed class LiveFactAttribute : FactAttribute
+{
+    public LiveFactAttribute(string variable)
+    {
+        if (Environment.GetEnvironmentVariable(variable) != "1") Skip = $"Opt in with {variable}=1";
+    }
+}
+
 public class LiveTests
 {
-    static bool On(string name) => Environment.GetEnvironmentVariable(name) == "1";
-
-    [Fact]
+    [LiveFact("LIVE_SPEECH")]
     public async Task Voice_and_ears_understand_each_other()
     {
-        if (!On("LIVE_SPEECH")) return;
         await Pieces.Voice.Fetch(null, default); await Pieces.Ears.Fetch(null, default);
-        using var sp = new Speech(); sp.LoadVoice("bella"); sp.LoadEars();
+        using var sp = new Speech(); sp.LoadVoice("bella"); Assert.False(sp.Ready); sp.LoadEars(); Assert.True(sp.Ready);
         foreach (var v in Speech.Voices.Where(v => v.Pack.Ready() is not null))
         {
             var w = System.Diagnostics.Stopwatch.StartNew(); var (a, rate) = sp.Say("Eltharion, where should I put my archers?", v.Id, 1); var said = w.Elapsed.TotalSeconds; w.Restart();
@@ -183,10 +201,9 @@ public class LiveTests
         Assert.Equal("", sp.Hear(new float[16000 * 2]));
     }
 
-    [Fact]
+    [LiveFact("LIVE_CHATGPT")]
     public async Task ChatGpt_answers()
     {
-        if (!On("LIVE_CHATGPT")) return;
         await using var b = new CodexBrain("", false); Console.WriteLine("account: " + (await b.Account(default) is null ? "none" : "signed in")); Console.WriteLine(string.Join(", ", await b.Models(default)));
         await b.WarmUp(Personalities.Persona(new()), default);
         for (var i = 0; i < 2; i++)

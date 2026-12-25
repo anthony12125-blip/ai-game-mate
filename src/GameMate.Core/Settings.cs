@@ -1,5 +1,6 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -10,12 +11,39 @@ namespace GameMate;
 /// <summary>Everything the player can change. Saved as settings.json; API keys are encrypted for this Windows user.</summary>
 public sealed class Settings
 {
-    // Brain
-    public string Brain { get; set; } = "";                                  // an id from BrainCatalog; empty = not chosen yet
-    public Dictionary<string, string> Models { get; set; } = [];             // brain id -> model
-    public Dictionary<string, string> LockedKeys { get; set; } = [];         // brain id -> encrypted key
-    public string CustomAddress { get; set; } = "";
-    public bool FastLane { get; set; }                                       // ChatGPT only: quicker, uses the plan faster
+    // Each request takes one immutable copy. Changing any destination or permission
+    // also invalidates a button press already in progress.
+    public event Action? ConnectionChanged;
+    readonly Lock sync = new();
+    string brain = "", address = "";
+    bool pictures = true, fast;
+
+    void Change<T>(ref T field, T next)
+    {
+        lock (sync)
+        {
+            if (EqualityComparer<T>.Default.Equals(field, next)) return;
+            field = next;
+        }
+        ConnectionChanged?.Invoke();
+    }
+
+    public string Brain { get => brain; set => Change(ref brain, value ?? ""); }
+    public ConcurrentDictionary<string, string> Models { get; set; } = [];             // brain id -> model
+    public ConcurrentDictionary<string, string> LockedKeys { get; set; } = [];         // brain id -> encrypted key
+    public string CustomAddress
+    {
+        get => address;
+        set => Change(ref address, NormalizeAddress(value));
+    }
+
+    static string NormalizeAddress(string? value)
+    {
+        var trimmed = value?.Trim().TrimEnd('/') ?? "";
+        return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http"
+            ? uri.AbsoluteUri.TrimEnd('/') : trimmed;
+    }
+    public bool FastLane { get => fast; set => Change(ref fast, value); }                                       // ChatGPT only: quicker, uses the plan faster
 
     // Button. 0x77 is F8.
     public int ButtonCode { get; set; } = 0x77;
@@ -43,16 +71,49 @@ public sealed class Settings
     public bool ShowWords { get; set; } = true;
 
     public bool Welcomed { get; set; }
-    public bool SendPicture { get; set; } = true;
+    public bool SendPicture { get => pictures; set => Change(ref pictures, value); }
+
+    public void ReplacePicture(string file)
+    {
+        Picture = file;
+        TalkingPicture = "";
+    }
+
+    static double Bound(double value, double min, double max, double fallback)
+        => double.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
+
+    Settings Validate()
+    {
+        Models ??= [];
+        LockedKeys ??= [];
+        // Older versions did not record which service a custom key belonged to.
+        LockedKeys.TryRemove("custom", out _);
+        Voice = Speech.Find(Voice).Id;
+        Personality ??= "buddy";
+        OwnPersonality ??= "";
+        Picture ??= "";
+        if (Picture.Length == 0) TalkingPicture = "";
+        TalkingPicture ??= "";
+        if (Color is not { Length: 7 } || Color[0] != '#' || !Color.Skip(1).All(Uri.IsHexDigit)) Color = "#FF7A1A";
+        Size = Bound(Size, 110, 420, 220);
+        Speed = Bound(Speed, .7, 1.5, 1);
+        Volume = Bound(Volume, .1, 1.5, 1);
+        if (!double.IsFinite(X)) X = double.NaN;
+        if (!double.IsFinite(Y)) Y = double.NaN;
+        if (Microphone < -1) Microphone = -1;
+        if (string.IsNullOrWhiteSpace(ButtonName) || ButtonCode is < 4 or > 0x1FFFF or (>= 0xFF and <= 0x10000))
+            (ButtonCode, ButtonName) = (0x77, "F8");
+        return this;
+    }
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true, NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
 
     public static Settings Load()
     {
-        try { if (File.Exists(Paths.SettingsFile)) return JsonSerializer.Deserialize<Settings>(File.ReadAllText(Paths.SettingsFile), Json) ?? new(); }
+        try { if (File.Exists(Paths.SettingsFile)) return JsonSerializer.Deserialize<Settings>(File.ReadAllText(Paths.SettingsFile), Json)?.Validate() ?? new(); }
         catch (Exception e) when (e is JsonException or IOException)
         {
-            Log.Write("settings could not be read, starting fresh: " + e.Message);
+            Log.Error("settings could not be read", e);
             try { File.Copy(Paths.SettingsFile, Paths.SettingsFile + ".broken", true); } catch (IOException) { }
         }
         return new();
@@ -65,9 +126,19 @@ public sealed class Settings
         File.Move(tmp, Paths.SettingsFile, true);
     }
 
-    public string Key(string brain)
+    // Binding includes the path as two services can share a host.
+    string Slot(string id) => id == "custom" ? "custom-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(address))) : id;
+
+    public BrainConfig Connection()
     {
-        if (!LockedKeys.TryGetValue(brain, out var locked) || locked.Length == 0) return "";
+        lock (sync) return new(brain, Model(brain), LockedKeys.GetValueOrDefault(Slot(brain)) ?? "",
+            brain == "custom" ? address : "", fast, pictures);
+    }
+
+    public string Key(string id) => Unlock(LockedKeys.GetValueOrDefault(Slot(id)));
+    internal static string Unlock(string? locked)
+    {
+        if (string.IsNullOrEmpty(locked)) return "";
         try
         {
             var b = Convert.FromBase64String(locked);
@@ -79,10 +150,19 @@ public sealed class Settings
     public void SetKey(string brain, string key)
     {
         key = key.Trim();
-        if (key.Length == 0) { LockedKeys.Remove(brain); return; }
-        var b = Encoding.UTF8.GetBytes(key);
-        LockedKeys[brain] = Convert.ToBase64String(OperatingSystem.IsWindows() ? ProtectedData.Protect(b, null, DataProtectionScope.CurrentUser) : b);
+        lock (sync)
+        {
+            var slot = Slot(brain);
+            if (key.Length == 0) LockedKeys.TryRemove(slot, out _);
+            else
+            {
+                if (brain == "custom") OpenAiStyleBrain.ValidateAddress(address, true);
+                var b = Encoding.UTF8.GetBytes(key);
+                LockedKeys[slot] = Convert.ToBase64String(OperatingSystem.IsWindows() ? ProtectedData.Protect(b, null, DataProtectionScope.CurrentUser) : b);
+            }
+        }
+        ConnectionChanged?.Invoke();
     }
 
-    public string Model(string brain) => Models.GetValueOrDefault(brain, "");
+    public string Model(string brain) => Models.GetValueOrDefault(brain) ?? "";
 }

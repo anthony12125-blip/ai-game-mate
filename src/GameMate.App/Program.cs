@@ -1,4 +1,4 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
 using System.Diagnostics;
 using System.IO;
@@ -10,13 +10,15 @@ using Forms = System.Windows.Forms;
 
 namespace GameMate.App;
 
-/// <summary>AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.</summary>
+/// <summary>AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).</summary>
 static class Program
 {
     [STAThread]
     static int Main(string[] args)
     {
         var test = Array.IndexOf(args, "--selftest");
+        if (test >= 0 && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("AIGAMEMATE_HOME")))
+            Environment.SetEnvironmentVariable("AIGAMEMATE_HOME", Path.Combine(Path.GetTempPath(), "game-mate-selftest-" + Guid.NewGuid().ToString("N")));
         using var one = new Mutex(true, @"Local\AIGameMate", out var first);
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\AIGameMateShow");
         if (!first && test < 0) { show.Set(); return 0; }                    // already running: bring that window up instead
@@ -24,11 +26,11 @@ static class Program
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown, ThemeMode = ThemeMode.Dark };
         app.DispatcherUnhandledException += (_, e) =>
         {
-            Log.Write("window problem: " + e.Exception); if (test >= 0) return;
+            Log.Error("window problem", e.Exception); if (test >= 0) return;
             e.Handled = true; MessageBox.Show("Something went wrong, but I am still running.\n\n" + e.Exception.Message, Credits.App);
         };
-        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write("crash: " + e.ExceptionObject);
-        TaskScheduler.UnobservedTaskException += (_, e) => { Log.Write("background: " + e.Exception); e.SetObserved(); };
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Write("crash: " + e.ExceptionObject.GetType().Name);
+        TaskScheduler.UnobservedTaskException += (_, e) => { Log.Error("background", e.Exception); e.SetObserved(); };
 
         var engine = new Engine(); var avatar = new AvatarWindow(engine); var main = new MainWindow(engine, avatar); var code = 0;
         avatar.Show();
@@ -52,7 +54,7 @@ static class Program
     public static void OpenLink(string what)
     {
         try { Process.Start(new ProcessStartInfo(what) { UseShellExecute = true }); }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or FileNotFoundException) { Log.Write("could not open: " + e.Message); MessageBox.Show("Windows could not open this:\n\n" + what, Credits.App); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or FileNotFoundException) { Log.Error("could not open", e); MessageBox.Show("Windows could not open this:\n\n" + what, Credits.App); }
     }
 }
 
@@ -78,6 +80,10 @@ static class SelfTest
                 v.UpdateLayout(); await Task.Yield(); Save(v, Path.Combine(folder, "face-" + mood.ToString().ToLowerInvariant() + ".png"), 1); return true;
             });
         await Try("picture of the screen", async () => { var l = await Task.Run(() => ScreenGrabber.Take(true, engine.OwnWindow)); if (l.Jpeg is not null) File.WriteAllBytes(Path.Combine(folder, "screen.jpg"), l.Jpeg); report.Add($"      game: {l.Game}, black: {l.Black}"); return l.Jpeg is not null; });
+        await Try("the game's name comes from its program file", () =>
+        {
+            var name = ScreenGrabber.Name((uint)Environment.ProcessId, "wrong"); report.Add("      " + name); return Task.FromResult(name == Credits.App);
+        });
         await Try("a key is encrypted and comes back", () => { var s = new Settings(); s.SetKey("x", "abc"); return Task.FromResult(s.Key("x") == "abc" && Convert.FromBase64String(s.LockedKeys["x"]).Length > 20); });
         await Try("button has a name", () => { report.Add("      " + Native.KeyName(0x77) + ", " + Native.KeyName(0x4D)); return Task.FromResult(Native.KeyName(0x77) == "F8"); });
         await Try("voice and ears", async () =>

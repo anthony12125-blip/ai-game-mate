@@ -1,4 +1,4 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
 namespace GameMate.App;
 
@@ -40,10 +40,15 @@ sealed class PushButton : IDisposable
                 was = false; continue;
             }
             var now = IsDown(code);
-            if (now != was) { was = now; try { (now ? Down : Up)?.Invoke(); } catch (Exception e) { Log.Write("button: " + e); } }
+            if (now != was) { was = now; try { (now ? Down : Up)?.Invoke(); } catch (Exception e) { Log.Error("button", e); } }
             Thread.Sleep(12);
         }
     }
 
-    public void Dispose() { stop = true; learning = false; }
+    public void Dispose()
+    {
+        stop = true;
+        learning = false;
+        if (Thread.CurrentThread != thread) thread.Join(TimeSpan.FromSeconds(1));
+    }
 }

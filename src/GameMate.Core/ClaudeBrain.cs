@@ -1,4 +1,4 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
 using System.Runtime.CompilerServices;
 using Anthropic;
@@ -57,7 +57,7 @@ public sealed class ClaudeBrain(string key, string model, string address = "http
         AnthropicNotFoundException => new($"Claude does not know the model \"{model}\". Pick another one on the Brain page.", e),
         AnthropicRateLimitException => new("Claude says you have hit a limit. Wait a bit and try again.", e),
         Anthropic5xxException => new("Claude is having trouble right now. Try again in a moment.", e),
-        AnthropicApiException => new(e.Message.Contains("credit") ? "Your Claude API account is out of credit." : "Claude could not use that request. It said: " + (e.Message.Length > 200 ? e.Message[..200] : e.Message), e),
+        AnthropicApiException => new(e.Message.Contains("credit") ? "Your Claude API account is out of credit." : "Claude could not use that request. Check the model and try again.", e),
         _ => new("I can't reach Claude. Check your internet connection.", e),
     };
 

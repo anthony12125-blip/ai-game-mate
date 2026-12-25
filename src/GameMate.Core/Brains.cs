@@ -1,4 +1,4 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
 namespace GameMate;
 
@@ -23,6 +23,11 @@ public enum SignIn { ChatGpt, Key, None, Custom }
 
 /// <summary>One choice on the "Pick a brain" page.</summary>
 public sealed record BrainChoice(string Id, string Name, SignIn SignIn, string Address, string KeyPage, string Explain, string DefaultModel = "");
+
+public sealed record BrainConfig(string Brain, string Model, string LockedKey, string CustomAddress, bool FastLane, bool SendPicture)
+{
+    public string HistoryScope => Brain == "custom" ? "custom:" + CustomAddress : Brain;
+}
 
 public static class BrainCatalog
 {
@@ -51,11 +56,13 @@ public static class BrainCatalog
 
     public static BrainChoice? Find(string id) => All.FirstOrDefault(b => b.Id == id);
 
-    public static IBrain Create(Settings s)
+    public static IBrain Create(Settings s) => Create(s.Connection());
+
+    public static IBrain Create(BrainConfig s)
     {
         var c = Find(s.Brain) ?? throw new FriendlyException("Pick a brain for me first. Open my window and go to Brain.");
-        var key = s.Key(c.Id);
-        var model = s.Model(c.Id) is { Length: > 0 } m ? m : c.DefaultModel;
+        var key = Settings.Unlock(s.LockedKey);
+        var model = s.Model is { Length: > 0 } m ? m : c.DefaultModel;
         if (c.SignIn == SignIn.Key && key.Length == 0) throw new FriendlyException($"I need your {c.Name} key. Open my window and go to Brain.");
         return c.Id switch
         {

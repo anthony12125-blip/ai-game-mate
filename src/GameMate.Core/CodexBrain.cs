@@ -1,4 +1,4 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
@@ -44,7 +44,10 @@ public sealed class CodexBrain(string model, bool fast) : IBrain
         external_agent_memory_import = false
         """;
 
-    Process? process; int counter; volatile string lastWords = "";
+    Process? process; int counter;
+    bool disposed;
+    // A single consumer owns the prewarmed thread and notification queue at a time.
+    readonly SemaphoreSlim session = new(1, 1);
     readonly ConcurrentDictionary<int, TaskCompletionSource<JsonNode?>> waiting = new();
     readonly SemaphoreSlim starting = new(1, 1), writing = new(1, 1);
     volatile Channel<JsonObject> news = Channel.CreateUnbounded<JsonObject>();
@@ -52,11 +55,13 @@ public sealed class CodexBrain(string model, bool fast) : IBrain
 
     async Task Start(CancellationToken stop)
     {
-        if (process is { HasExited: false }) return;
         await starting.WaitAsync(stop);
         try
         {
+            ObjectDisposedException.ThrowIf(disposed, this);
             if (process is { HasExited: false }) return;
+            process?.Dispose();
+            process = null;
             var exe = Environment.GetEnvironmentVariable("AIGAMEMATE_CODEX") ?? Pieces.Codex.Ready() ?? throw new FriendlyException("The ChatGPT helper is not downloaded yet. Open my window and go to Brain.");
             await File.WriteAllTextAsync(Path.Combine(Paths.Codex, "config.toml"), Quiet, stop);
             var info = new ProcessStartInfo(exe)
@@ -66,12 +71,17 @@ public sealed class CodexBrain(string model, bool fast) : IBrain
             };
             info.Environment["CODEX_HOME"] = Paths.Codex;
             foreach (var k in new[] { "OPENAI_API_KEY", "CODEX_API_KEY" }) info.Environment.Remove(k);
-            thread = null; news = Channel.CreateUnbounded<JsonObject>();
+            thread = null; var events = news = Channel.CreateUnbounded<JsonObject>();
             var p = Process.Start(info) ?? throw new FriendlyException("The ChatGPT helper would not start.");
-            p.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) lastWords = e.Data; }; p.BeginErrorReadLine();
-            process = p; _ = Task.Run(() => Read(p, news), CancellationToken.None);
+            p.BeginErrorReadLine(); // Drain stderr without storing account or request details.
+            process = p; _ = Task.Run(() => Read(p, events), CancellationToken.None);
             await Call("initialize", new JsonObject { ["clientInfo"] = new JsonObject { ["name"] = "ai_game_mate", ["title"] = Credits.App, ["version"] = "1.0.0" } }, stop);
             await Send(new JsonObject { ["method"] = "initialized" }, stop);
+        }
+        catch
+        {
+            await CloseProcess();
+            throw;
         }
         finally { starting.Release(); }
     }
@@ -88,28 +98,39 @@ public sealed class CodexBrain(string model, bool fast) : IBrain
                 if (id is not null && asks)                                   // it wants permission for something: the answer is always no
                     await Send(new JsonObject { ["id"] = id.DeepClone(), ["error"] = new JsonObject { ["code"] = -32000, ["message"] = "not allowed" } }, default);
                 else if (id is not null && id.GetValueKind() == JsonValueKind.Number && waiting.TryRemove(id.GetValue<int>(), out var w))
-                { if (m["error"] is { } e) w.TrySetException(new FriendlyException("ChatGPT had a problem: " + (e["message"]?.ToString() ?? "unknown"))); else w.TrySetResult(m["result"]?.DeepClone()); }
+                { if (m["error"] is { } e) w.TrySetException(Explain(e["message"]?.ToString())); else w.TrySetResult(m["result"]?.DeepClone()); }
                 else if (asks) to.Writer.TryWrite(m);
             }
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or ObjectDisposedException) { }
-        to.Writer.TryComplete(); if (process == p) Log.Write("ChatGPT helper stopped: " + (lastWords.Length > 300 ? lastWords[..300] : lastWords));
+        to.Writer.TryComplete();
+        if (news != to) return;
+        if (process == p) Log.Write("ChatGPT helper stopped.");
         foreach (var k in waiting.Keys) if (waiting.TryRemove(k, out var w)) w.TrySetException(new FriendlyException("The ChatGPT helper stopped. Try again."));
     }
 
     async Task Send(JsonObject m, CancellationToken stop)
     {
         await writing.WaitAsync(stop);
-        try { await process!.StandardInput.WriteLineAsync(m.ToJsonString()); await process.StandardInput.FlushAsync(CancellationToken.None); }
-        catch (IOException e) { throw new FriendlyException("The ChatGPT helper stopped. Try again.", e); }
+        try
+        {
+            stop.ThrowIfCancellationRequested();
+            var input = process?.StandardInput ?? throw new FriendlyException("The ChatGPT helper stopped. Try again.");
+            await input.WriteLineAsync(m.ToJsonString());
+            await input.FlushAsync(CancellationToken.None);
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException) { throw new FriendlyException("The ChatGPT helper stopped. Try again.", e); }
         finally { writing.Release(); }
     }
 
     async Task<JsonNode?> Call(string method, JsonObject parameters, CancellationToken stop)
     {
         var id = Interlocked.Increment(ref counter); var w = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously); waiting[id] = w;
-        await Send(new JsonObject { ["id"] = id, ["method"] = method, ["params"] = parameters }, stop);
-        try { return await w.Task.WaitAsync(TimeSpan.FromSeconds(40), stop); }
+        try
+        {
+            await Send(new JsonObject { ["id"] = id, ["method"] = method, ["params"] = parameters }, stop);
+            return await w.Task.WaitAsync(TimeSpan.FromSeconds(40), stop);
+        }
         catch (TimeoutException e) { throw new FriendlyException("ChatGPT took too long to answer.", e); }
         finally { waiting.TryRemove(id, out _); }
     }
@@ -125,7 +146,15 @@ public sealed class CodexBrain(string model, bool fast) : IBrain
     /// <summary>Opens OpenAI's sign-in page and waits until the player finishes there.</summary>
     public async Task SignIn(Action<string> openPage, CancellationToken stop)
     {
+        await session.WaitAsync(stop);
+        try { await Login(openPage, stop); }
+        finally { session.Release(); }
+    }
+
+    async Task Login(Action<string> openPage, CancellationToken stop)
+    {
         await Start(stop);
+        thread = chosen = null;
         var r = await Call("account/login/start", new JsonObject { ["type"] = "chatgpt" }, stop);
         var url = r?["authUrl"]?.ToString(); var login = r?["loginId"]?.ToString();
         if (url is null || !url.StartsWith("https://auth.openai.com/")) throw new FriendlyException("ChatGPT did not give me a sign-in page. Try again.");
@@ -136,14 +165,19 @@ public sealed class CodexBrain(string model, bool fast) : IBrain
             {
                 if (m["method"]?.ToString() != "account/login/completed" || (m["params"]?["loginId"]?.ToString() is { } l && l != login)) continue;
                 if (m["params"]?["success"]?.GetValue<bool>() == true) return;
-                throw new FriendlyException("The sign-in did not finish: " + (m["params"]?["error"]?.ToString() ?? "try again"));
+                throw new FriendlyException("The sign-in did not finish. Try again.");
             }
             throw new FriendlyException("The ChatGPT helper stopped. Try again.");
         }
         catch (OperationCanceledException) { if (login is not null) try { await Call("account/login/cancel", new JsonObject { ["loginId"] = login }, default); } catch (FriendlyException) { } throw; }
     }
 
-    public async Task SignOut(CancellationToken stop) { await Start(stop); await Call("account/logout", [], stop); thread = null; }
+    public async Task SignOut(CancellationToken stop)
+    {
+        await session.WaitAsync(stop);
+        try { await Start(stop); await Call("account/logout", [], stop); thread = chosen = null; }
+        finally { session.Release(); }
+    }
 
     public async Task<IReadOnlyList<string>> Models(CancellationToken stop)
     {
@@ -166,6 +200,13 @@ public sealed class CodexBrain(string model, bool fast) : IBrain
 
     public async Task WarmUp(string persona, CancellationToken stop)
     {
+        await session.WaitAsync(stop);
+        try { await PrepareThread(persona, stop); }
+        finally { session.Release(); }
+    }
+
+    async Task PrepareThread(string persona, CancellationToken stop)
+    {
         await Start(stop);
         if (thread is not null && threadPersona == persona) return;
         var p = new JsonObject
@@ -180,22 +221,38 @@ public sealed class CodexBrain(string model, bool fast) : IBrain
 
     public async IAsyncEnumerable<string> Ask(Question q, [EnumeratorCancellation] CancellationToken stop)
     {
-        await WarmUp(q.Persona, stop);
-        var t = thread!; thread = null;
+        await session.WaitAsync(stop);
+        try
+        {
+            await PrepareThread(q.Persona, stop);
+            var t = thread!;
+            thread = null;
+            await foreach (var text in Turn(t, q, stop)) yield return text;
+        }
+        finally { session.Release(); }
+    }
+
+    async IAsyncEnumerable<string> Turn(string t, Question q, [EnumeratorCancellation] CancellationToken stop)
+    {
         while (news.Reader.TryRead(out _)) { }
-        var input = new JsonArray(); string? file = null, turnId = null; var finished = false;
+        var input = new JsonArray(); string? turnId = null; var finished = false;
         try
         {
             if (q.Jpeg is not null)
-            {
-                file = Path.Combine(Paths.Temp, Guid.NewGuid().ToString("N") + ".jpg");
-                await File.WriteAllBytesAsync(file, q.Jpeg, stop);
-                input.Add(new JsonObject { ["type"] = "localImage", ["path"] = file });
-            }
+                input.Add(new JsonObject { ["type"] = "image", ["url"] = "data:image/jpeg;base64," + Convert.ToBase64String(q.Jpeg) });
             input.Add(new JsonObject { ["type"] = "text", ["text"] = q.Text });
             turnId = (await Call("turn/start", new JsonObject { ["threadId"] = t, ["input"] = input }, stop))?["turn"]?["id"]?.ToString();
-            await foreach (var m in news.Reader.ReadAllAsync(stop))
+            var reader = news.Reader;
+            while (true)
             {
+                JsonObject m;
+                using (var idle = CancellationTokenSource.CreateLinkedTokenSource(stop))
+                {
+                    idle.CancelAfter(TimeSpan.FromSeconds(90));
+                    try { m = await reader.ReadAsync(idle.Token); }
+                    catch (OperationCanceledException) when (!stop.IsCancellationRequested) { throw new FriendlyException("ChatGPT took too long to answer."); }
+                    catch (ChannelClosedException) { throw new FriendlyException("The ChatGPT helper stopped. Try again."); }
+                }
                 var p = m["params"]; var about = p?["threadId"]?.ToString();
                 if (about is not null && about != t) continue;
                 switch (m["method"]?.ToString())
@@ -208,32 +265,37 @@ public sealed class CodexBrain(string model, bool fast) : IBrain
                     case "turn/completed":
                         finished = true;
                         var turn = p?["turn"]; var why = turn?["error"]?["message"]?.ToString();
-                        if (turn?["status"]?.ToString() == "failed") throw Explain(why);
+                        if (turn?["status"]?.ToString() != "completed") throw Explain(why);
                         yield break;
                 }
             }
-            throw new FriendlyException("The ChatGPT helper stopped. Try again.");
         }
         finally
         {
             // the player pressed the button again: stop the old answer, so it does not use up the plan
             if (turnId is not null && !finished && process is { HasExited: false }) _ = Stop(t, turnId);
-            if (file is not null) try { File.Delete(file); } catch (IOException) { }
         }
     }
 
     async Task Stop(string t, string turn)
     {
         try { await Call("turn/interrupt", new JsonObject { ["threadId"] = t, ["turnId"] = turn }, default); }
-        catch (Exception e) when (e is FriendlyException or ObjectDisposedException or NullReferenceException) { Log.Write("could not stop the old answer: " + e.Message); }
+        catch (Exception e) when (e is FriendlyException or ObjectDisposedException or NullReferenceException) { Log.Error("interrupting old answer", e); }
     }
 
     static FriendlyException Explain(string? said) => new(said is null ? "ChatGPT had a problem. Try again."
-        : said.Contains("limit", StringComparison.OrdinalIgnoreCase) ? "Your ChatGPT plan has hit its limit for now. " + said
+        : said.Contains("limit", StringComparison.OrdinalIgnoreCase) ? "Your ChatGPT plan has hit its limit for now."
         : said.Contains("401") || said.Contains("auth", StringComparison.OrdinalIgnoreCase) ? "ChatGPT needs you to sign in again. Open my window and go to Brain."
-        : "ChatGPT had a problem: " + (said.Length > 200 ? said[..200] : said));
+        : "ChatGPT had a problem. Try again.");
 
     public async ValueTask DisposeAsync()
+    {
+        await starting.WaitAsync();
+        try { disposed = true; await CloseProcess(); }
+        finally { starting.Release(); }
+    }
+
+    async Task CloseProcess()
     {
         var p = process; process = null;
         if (p is null) return;

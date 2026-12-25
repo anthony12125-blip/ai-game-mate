@@ -18,4 +18,8 @@
 
 **Remove everything.** Quit the app, then delete the program file, `%LOCALAPPDATA%\AI Game Mate` and `Documents\AI Game Mate Notes`.
 
-Still stuck? Open the log from the **About** page and add it to a new issue. It holds no keys, pictures or speech, but read it before you post it.
+**My custom AI asks for a key after an update.** Verify the entire address including its path. Earlier versions did not label their custom key with a service, so paste the matching key once. If you changed the address, the old key stays with its original service.
+
+**I have no audio.** Look for the words below the avatar. On **Start here**, use **Retry** if the speech engine could not start. Check the Windows playback device and try a quick voice.
+
+Still stuck? Open the log from **About**. Check it for personal details before sharing an excerpt. Older entries can include provider messages. Do not post your settings, sign-in folder, screenshots or keys.

@@ -10,5 +10,9 @@
     <PackageReference Include="xunit" Version="2.9.3" />
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <ProjectReference Include="../../src/GameMate.Core/GameMate.Core.csproj" />
+    <ProjectReference Include="../GameMate.HelperDouble/GameMate.HelperDouble.csproj" />
+    <!-- Exercise the actual app logic with deterministic substitutes for Windows devices. -->
+    <Compile Include="../../src/GameMate.App/Engine.cs" Link="Engine.cs" />
+    <Compile Include="../../src/GameMate.App/PushButton.cs" Link="PushButton.cs" />
   </ItemGroup>
 </Project>

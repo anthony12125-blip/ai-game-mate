@@ -1,4 +1,4 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
 namespace GameMate;
 
@@ -16,6 +16,21 @@ public static class Paths
     public static string Codex => Make(Home, "chatgpt");
     public static string Empty => Make(Home, "empty");
     public static string Temp => Make(Home, "temp");
+    // Only the GUID-named temporary screenshots written by older releases.
+    public static void CleanLegacyCaptures()
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(Temp, "*.jpg"))
+            {
+                if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out _)) continue;
+                try { File.Delete(file); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("removing old capture", e); }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log.Error("checking old captures", e); }
+    }
+
     public static string SettingsFile => Path.Combine(Home, "settings.json");
     public static string LogFile => Path.Combine(Home, "log.txt");
 
@@ -28,6 +43,10 @@ public static class Paths
 public static class Log
 {
     static readonly Lock Gate = new();
+    // Provider errors, paths and command lines may contain private text.
+    public static void Error(string operation, Exception error)
+        => Write($"{operation}: {error.GetType().Name} ({error.GetBaseException().GetType().Name})");
+
     public static void Write(string what)
     {
         try

@@ -1,4 +1,4 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
 using System.IO;
 using NAudio.Wave;
@@ -72,11 +72,14 @@ sealed class Speaker
         for (var i = 0; i < env.Length; i++) { double sum = 0; var c = 0; for (var j = i * n; j < Math.Min(samples.Length, (i + 1) * n); j++, c++) sum += samples[j] * samples[j]; env[i] = c == 0 ? 0 : Mic.Loudness(Math.Sqrt(sum / c)); }
         var pcm = new byte[samples.Length * 2]; for (var i = 0; i < samples.Length; i++) BitConverter.TryWriteBytes(pcm.AsSpan(i * 2), (short)(Math.Clamp(samples[i] * volume, -1, 1) * 32767));
         using var src = new RawSourceWaveStream(new MemoryStream(pcm), new WaveFormat(rate, 16, 1)); using var o = new WaveOutEvent { DesiredLatency = 120 };
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); o.PlaybackStopped += (_, _) => done.TrySetResult();
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); o.PlaybackStopped += (_, e) =>
+        {
+            if (e.Exception is { } error) done.TrySetException(error);
+            else done.TrySetResult();
+        };
         try { o.Init(src); shape = env; playing = o; o.Play(); }
         catch (NAudio.MmException e) { playing = null; throw new FriendlyException("I can't play sound. Check your speakers or headphones.", e); }
         try { await done.Task.WaitAsync(TimeSpan.FromSeconds(samples.Length / (double)rate + 5), stop); }
-        catch (TimeoutException) { Log.Write("sound did not finish on time"); }
         finally { playing = null; try { o.Stop(); } catch (NAudio.MmException) { } }
     }
 }

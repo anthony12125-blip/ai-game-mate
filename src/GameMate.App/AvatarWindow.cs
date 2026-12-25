@@ -1,4 +1,4 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
 using System.Diagnostics;
 using System.Windows;
@@ -30,7 +30,7 @@ sealed class AvatarWindow : Window
         if (now - last < (quiet ? 1 / 15.0 : 1 / 32.0)) return;                                   // calm when nothing happens, to leave the power for the game
         var dt = Math.Min(.1, now - last); last = now;
         var visible = engine.Settings.AlwaysFloating || !quiet; Opacity += ((visible ? 1 : 0) - Opacity) * .3; if (Opacity < .02 && !visible) { Opacity = 0; return; }
-        view.Mood = engine.Mood; view.Words = engine.Settings.ShowWords || Pieces.Voice.Ready() is null ? engine.Words : ""; view.VoiceLevel = engine.Speaker.Level; view.MicLevel = engine.Mic.Level; view.Tick(dt);
+        view.Mood = engine.Mood; view.Words = engine.Captions; view.VoiceLevel = engine.Speaker.Level; view.MicLevel = engine.Mic.Level; view.Tick(dt);
     }
 
     /// <summary>Applies size, color and picture from the settings.</summary>

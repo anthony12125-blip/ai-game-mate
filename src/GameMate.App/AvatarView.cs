@@ -1,4 +1,4 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
 using System.Globalization;
 using System.IO;
@@ -31,7 +31,7 @@ sealed class AvatarView : FrameworkElement
     {
         if (file.Length == 0 || !File.Exists(file)) return null;
         try { var b = new BitmapImage(); b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.CreateOptions = BitmapCreateOptions.IgnoreImageCache; b.DecodePixelWidth = 640; b.UriSource = new Uri(file); b.EndInit(); b.Freeze(); return b; }
-        catch (Exception e) when (e is NotSupportedException or IOException or ArgumentException or InvalidOperationException or UnauthorizedAccessException) { Log.Write("picture could not be opened: " + e.Message); return null; }
+        catch (Exception e) when (e is NotSupportedException or IOException or ArgumentException or InvalidOperationException or UnauthorizedAccessException) { Log.Error("picture could not be opened", e); return null; }
     }
 
     public void Tick(double dt)

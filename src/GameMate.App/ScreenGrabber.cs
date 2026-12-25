@@ -1,4 +1,4 @@
-// AI Game Mate. Idea and design by AI Empanada. Code written 100% by Claude.
+// AI Game Mate. Idea and design by AI Empanada. Original code by Claude. Bug fixes, testing and build guide by ChatGPT (OpenAI Codex).
 
 using System.Diagnostics;
 using System.Drawing;
@@ -34,7 +34,7 @@ static class ScreenGrabber
             small.Save(ms, ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid), q);
             return new(game, ms.ToArray(), false);
         }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or ArgumentException or System.Runtime.InteropServices.ExternalException) { Log.Write("picture failed: " + e.Message); return new(game, null, true); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or ArgumentException or System.Runtime.InteropServices.ExternalException) { Log.Error("picture failed", e); return new(game, null, true); }
     }
 
     /// <summary>True when the picture is empty, which happens with "exclusive fullscreen" games.</summary>
@@ -42,6 +42,13 @@ static class ScreenGrabber
     {
         for (var y = 1; y < 24; y++) for (var x = 1; x < 40; x++) { var c = b.GetPixel(b.Width * x / 40, b.Height * y / 24); if (c.R + c.G + c.B > 24) return false; }
         return true;
+    }
+
+    internal static string Name(uint id, string process)
+    {
+        var file = Native.ProgramFile(id); if (file.Length == 0) return GameName.Pick("", null, null, process);
+        try { var v = FileVersionInfo.GetVersionInfo(file); return GameName.Pick(file, v.ProductName, v.FileDescription, process); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return GameName.Pick(file, null, null, process); }
     }
 
     static string Game(nint w)
@@ -53,8 +60,9 @@ static class ScreenGrabber
             if (id == Environment.ProcessId) return "Trying things out";
             if (Browsers.Contains(p.ProcessName)) return "Web browser";
             if (p.ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase)) return "Windows desktop";
-            return Native.Title(w) is { Length: > 1 } t ? t : p.ProcessName;
+            // Window captions can contain document names, chat previews or other private text.
+            return Name(id, p.ProcessName);
         }
-        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return "Unknown game"; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return "Unknown game"; }
     }
 }
