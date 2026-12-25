@@ -12,6 +12,12 @@ Give your coding assistant [the standalone build guide](docs/BUILD-WITH-AI.md). 
 
 <p align="center"><img src="docs/faces.png" alt="The avatar resting, listening, looking, thinking and talking"></p>
 
+## Who made this
+
+> I'm a nobody DoorDash delivery driver who just screws around with AI. I came up with this idea a year ago, and the tech finally reached the point where I could bring it to fruition.
+>
+> **AI Empanada**
+
 ## Get it
 
 <img src="docs/start-page.png" width="640" alt="The start page with three steps">
