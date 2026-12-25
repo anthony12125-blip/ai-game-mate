@@ -17,7 +17,7 @@ sealed class Engine : IAsyncDisposable
     public Settings Settings { get; } = Settings.Load();
     public Speech Speech { get; } = new();
     public Mic Mic { get; } = new();
-    public Speaker Speaker { get; } = new();
+    public Speaker Speaker { get; }
     public PushButton Button { get; }
     public nint OwnWindow { get; set; }                        // the avatar, so it can be left out of pictures
     public Mood Mood { get; private set; }
@@ -49,8 +49,12 @@ sealed class Engine : IAsyncDisposable
     IBrain? brain;
     BrainConfig? brainMadeFor;
 
-    public Engine()
+    readonly Func<string, CancellationToken, (float[], int)> synthesize;
+
+    public Engine(Func<string, CancellationToken, (float[], int)>? synthesize = null, Speaker? speaker = null)
     {
+        this.synthesize = synthesize ?? Voice;
+        Speaker = speaker ?? new();
         Paths.CleanLegacyCaptures();
         Settings.ConnectionChanged += Hush;
         Button = new(Settings.ButtonCode);
@@ -114,22 +118,25 @@ sealed class Engine : IAsyncDisposable
             if (press is not { } held) return;
             press = null;
             var talked = held.MicOpen && Stopwatch.GetElapsedTime(held.Started).TotalSeconds > HoldAfter;
+            var clock = Stopwatch.StartNew();
             var sound = Mic.Close();
             var stop = current.Token;
             if (held.Config != Settings.Connection()) { Hush(); return; }
             Set(talked ? Mood.Thinking : Mood.Looking, stop);
-            _ = Task.Run(() => Answer(talked ? sound : [], held, stop));
+            _ = Task.Run(() => Answer(talked ? sound : [], held, clock, stop));
         }
     }
 
-    async Task Answer(float[] sound, Press held, CancellationToken stop)
+    async Task Answer(float[] sound, Press held, Stopwatch clock, CancellationToken stop)
     {
-        var clock = Stopwatch.StartNew(); double first = 0; var said = new List<string>();
+        double phraseAt = 0, first = 0;
+        bool audible = false;
         try
         {
             stop.ThrowIfCancellationRequested();
             var asked = sound.Length > 0 && Pieces.Ears.Ready() is not null ? Speech.Hear(sound) : "";
-            if (sound.Length > 0 && asked.Length == 0) Log.Write("held the button, but no words were heard"); var heardAt = clock.Elapsed.TotalSeconds;
+            if (sound.Length > 0 && asked.Length == 0) Log.Write("held the button, but no words were heard");
+            var heardAt = clock.Elapsed.TotalSeconds;
             var seen = await held.Capture; stop.ThrowIfCancellationRequested(); Game = seen.Game;
             if (seen.Black && asked.Length == 0) throw new FriendlyException("I only see a black screen. Set your game to borderless window in its video settings, and I will be able to see it.");
             var memory = new GameMemory(seen.Game, held.Config.HistoryScope);
@@ -139,15 +146,17 @@ sealed class Engine : IAsyncDisposable
             var question = new Question(persona, memory.Ask(asked, jpeg is not null), jpeg);
             stop.ThrowIfCancellationRequested();
             if (Settings.Connection() != held.Config) { Set(Mood.Quiet, stop); return; }
-            await foreach (var (text, samples, rate) in Prepare(Sentences.Split(b.Ask(question, stop), stop), stop))
-            {
-                if (first == 0) first = clock.Elapsed.TotalSeconds;
-                said.Add(text); await PlayOrShow(text, samples, rate, stop);
-            }
+            var sentAt = clock.Elapsed.TotalSeconds;
+            var said = await Speak(b.Ask(question, stop), stop,
+                () => phraseAt = clock.Elapsed.TotalSeconds,
+                audio => { first = clock.Elapsed.TotalSeconds; audible = audio; });
             if (said.Count == 0) throw new FriendlyException("I got an empty answer. Try again, or pick another model.");
             stop.ThrowIfCancellationRequested();
             memory.Learn(asked, string.Join(' ', said));
-            LastTiming = $"Heard you in {heardAt:0.0} s, first word after {first:0.0} s."; Log.Write($"answered: hear {heardAt:0.0}s, first word {first:0.0}s, all {clock.Elapsed.TotalSeconds:0.0}s, picture {seen.Jpeg?.Length / 1024 ?? 0} KB");
+            var output = audible ? "Playback" : "Captions";
+            LastTiming = $"{output} in {first:0.00} s. Input {heardAt:0.00} s, setup {sentAt-heardAt:0.00} s, AI {phraseAt-sentAt:0.00} s, voice {first-phraseAt:0.00} s.";
+            Log.Write($"answered: input {heardAt:0.00}s, setup {sentAt-heardAt:0.00}s, first phrase {phraseAt-sentAt:0.00}s, " +
+                $"voice {first-phraseAt:0.00}s, {output} {first:0.00}s, all {clock.Elapsed.TotalSeconds:0.00}s, picture {seen.Jpeg?.Length / 1024 ?? 0} KB");
             Set(Mood.Quiet, stop); Answered?.Invoke();
             try { await b.WarmUp(persona, stop); }
             catch (Exception e) when (e is not OperationCanceledException) { Log.Error("preparing next conversation", e); }   // get the next conversation ready while the player plays
@@ -158,50 +167,94 @@ sealed class Engine : IAsyncDisposable
         catch (Exception e) { Log.Error("unexpected answer error", e); await Say("Sorry, I lost my train of thought. Try again.", stop); }
     }
 
-    /// <summary>Makes the sound for the next sentence while the current one is still playing.</summary>
-    async IAsyncEnumerable<(string, float[], int)> Prepare(IAsyncEnumerable<string> sentences, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken stop)
+    // Synthesize ahead of the player, with a bounded queue even for a long streamed answer.
+    async IAsyncEnumerable<(string Text, float[] Samples, int Rate)> Prepare(
+        IAsyncEnumerable<string> pieces, Action? firstPhrase,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken stop)
     {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        var token = lifetime.Token;
         var ready = Channel.CreateBounded<(string, float[], int)>(2);
         var work = Task.Run(async () =>
         {
             try
             {
-                stop.ThrowIfCancellationRequested();
-                await foreach (var s in sentences.WithCancellation(stop))
+                token.ThrowIfCancellationRequested();
+                await foreach (var phrase in Sentences.Split(pieces, token))
                 {
-                    stop.ThrowIfCancellationRequested();
-                    var (a, r) = Voice(s);
-                    await ready.Writer.WriteAsync((s, a, r), stop);
+                    token.ThrowIfCancellationRequested();
+                    firstPhrase?.Invoke();
+                    firstPhrase = null;
+                    var (samples, rate) = synthesize(phrase, token);
+                    await ready.Writer.WriteAsync((phrase, samples, rate), token);
                 }
                 ready.Writer.Complete();
             }
             catch (Exception e) { ready.Writer.Complete(e); }
-        }, CancellationToken.None);
-        await foreach (var x in ready.Reader.ReadAllAsync(stop)) yield return x;
-        await work;
+        });
+        try
+        {
+            await foreach (var clip in ready.Reader.ReadAllAsync(stop)) yield return clip;
+            await work;
+        }
+        finally { lifetime.Cancel(); }
     }
 
-    (float[], int) Voice(string s)
+    (float[], int) Voice(string text, CancellationToken stop)
     {
         if (Pieces.Voice.Ready() is null) return ([], 0);
-        try { return Speech.Say(s, Settings.Voice, Settings.Speed); }
-        catch (Exception e) { Log.Error("voice", e); return ([], 0); }      // the words still show up on screen
+        try { return Speech.Say(text, Settings.Voice, Settings.Speed, stop); }
+        catch (Exception e) when (e is not OperationCanceledException)
+        { Log.Error("voice", e); return ([], 0); }
     }
 
-    internal async Task PlayOrShow(string text, float[] samples, int rate, CancellationToken stop)
+    internal async Task<List<string>> Speak(IAsyncEnumerable<string> pieces, CancellationToken stop,
+        Action? firstPhrase = null, Action<bool>? firstOutput = null)
     {
-        Set(Mood.Talking, stop, text, samples.Length == 0);
-        if (samples.Length > 0)
+        var said = new List<string>();
+        using var output = Speaker.Open();
+        bool captions = false;
+        await foreach (var (text, samples, rate) in Prepare(pieces, firstPhrase, stop))
         {
-            try { await Speaker.Play(samples, rate, Settings.Volume, stop); return; }
+            stop.ThrowIfCancellationRequested();
+            if (!captions)
+            {
+                try
+                {
+                    if (samples.Length > 0)
+                        await output.Play(samples, rate, Settings.Volume, stop);
+                    else
+                    {
+                        await output.Finish(stop);
+                        captions = true;
+                    }
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    Log.Error("speaker", e);
+                    output.Dispose();
+                    captions = true;
+                }
+            }
+            Set(Mood.Talking, stop, text, captions);
+            if (said.Count == 0) firstOutput?.Invoke(!captions);
+            said.Add(text);
+            if (captions) await Task.Delay(ReadingTime(text), stop);
+        }
+        if (!captions && said.Count > 0)
+        {
+            try { await output.Finish(stop); }
             catch (Exception e) when (e is not OperationCanceledException)
             {
-                Log.Error("speaker", e);
-                Set(Mood.Talking, stop, text, true);
+                Log.Error("finishing playback", e);
+                Set(Mood.Talking, stop, said[^1], true);
+                await Task.Delay(ReadingTime(said[^1]), stop);
             }
         }
-        await Task.Delay(TimeSpan.FromSeconds(1.2 + text.Length * .045), stop);     // no voice yet: leave the words up long enough to read
+        return said;
     }
+
+    static TimeSpan ReadingTime(string text) => TimeSpan.FromSeconds(1.2 + text.Length * .045);
 
     /// <summary>Says something the app wrote itself, such as an explanation. Never uses the AI.</summary>
     public Task Tell(string text)
@@ -219,7 +272,7 @@ sealed class Engine : IAsyncDisposable
         try
         {
             async IAsyncEnumerable<string> One() { yield return text; await Task.CompletedTask; }
-            await foreach (var (t, a, r) in Prepare(Sentences.Split(One(), stop), stop)) await PlayOrShow(t, a, r, stop);
+            await Speak(One(), stop);
             Set(Mood.Quiet, stop);
         }
         catch (OperationCanceledException) { }
@@ -254,13 +307,22 @@ sealed class Engine : IAsyncDisposable
     }
 
     /// <summary>Loads the slow things in the background, so the first question is quick.</summary>
-    public Task WarmUp() => Task.Run(async () =>
-    {
-        try { if (Pieces.Voice.Ready() is not null) Speech.LoadVoice(Settings.Voice); if (Pieces.Ears.Ready() is not null) Speech.LoadEars(); }
-        catch (Exception e) { Log.Error("voice warm-up", e); }
-        try { if (Settings.Brain.Length > 0) await (await Brain(default)).WarmUp(Personalities.Persona(Settings), default); }
-        catch (Exception e) { Log.Error("brain warm-up", e); }
-    });
+    public Task WarmUp() => Task.WhenAll(
+        Task.Run(() =>
+        {
+            try { if (Pieces.Voice.Ready() is not null) Speech.LoadVoice(Settings.Voice); }
+            catch (Exception e) { Log.Error("voice warm-up", e); }
+        }),
+        Task.Run(() =>
+        {
+            try { if (Pieces.Ears.Ready() is not null) Speech.LoadEars(); }
+            catch (Exception e) { Log.Error("recognition warm-up", e); }
+        }),
+        Task.Run(async () =>
+        {
+            try { if (Settings.Brain.Length > 0) await (await Brain(default)).WarmUp(Personalities.Persona(Settings), default); }
+            catch (Exception e) { Log.Error("brain warm-up", e); }
+        }));
 
     public async ValueTask DisposeAsync()
     {

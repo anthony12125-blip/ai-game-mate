@@ -13,6 +13,9 @@
     <ProjectReference Include="../GameMate.HelperDouble/GameMate.HelperDouble.csproj" />
     <!-- Exercise the actual app logic with deterministic substitutes for Windows devices. -->
     <Compile Include="../../src/GameMate.App/Engine.cs" Link="Engine.cs" />
+    <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
+    <Compile Include="../../src/GameMate.App/Speaker.cs" Link="Speaker.cs" />
+    <Compile Include="../../src/GameMate.App/ReplyPcm.cs" Link="ReplyPcm.cs" />
     <Compile Include="../../src/GameMate.App/PushButton.cs" Link="PushButton.cs" />
   </ItemGroup>
 </Project>

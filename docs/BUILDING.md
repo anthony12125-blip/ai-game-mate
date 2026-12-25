@@ -26,7 +26,7 @@ dotnet test tests/GameMate.Tests -c Release --no-restore
 dotnet publish src/GameMate.App -c Release -o out --no-restore
 ```
 
-The default suite in this version reports **52 passed and 2 skipped**. A local stand-in for ChatGPT is compiled into the test folder. It is never bundled into the app. The file to run on a Windows x64 PC is `out/AI Game Mate.exe`. The separate debugging symbols can stay on the build machine. No installer or separate .NET runtime is needed on the player's PC.
+The default suite in this version reports **62 passed and 2 skipped**. A local stand-in for ChatGPT is compiled into the test folder. It is never bundled into the app. The file to run on a Windows x64 PC is `out/AI Game Mate.exe`. The separate debugging symbols can stay on the build machine. No installer or separate .NET runtime is needed on the player's PC.
 
 To identify your build, use `Get-FileHash ".\out\AI Game Mate.exe" -Algorithm SHA256` in PowerShell, `shasum -a 256 "out/AI Game Mate.exe"` on macOS or `sha256sum "out/AI Game Mate.exe"` on Linux. The checksum is specific to your output. A renamed download can be called `AI-Game-Mate.exe`.
 

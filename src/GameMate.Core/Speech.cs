@@ -27,14 +27,18 @@ public sealed class Speech : IDisposable
     volatile bool voiceReady, earsReady;
     public bool Ready => voiceReady && earsReady;
     static bool library;
+    static readonly Lock libraryGate = new();
     /// <summary>Loads our own copy of the speech library first. Windows ships an older file with the same name, and a failed load must not take the app down.</summary>
     static void LoadLibrary()
     {
-        if (library) return;
-        var home = typeof(OfflineTts).Assembly;
-        if (!NativeLibrary.TryLoad("onnxruntime", home, null, out _) || !NativeLibrary.TryLoad("sherpa-onnx-c-api", home, null, out _))
-            throw new FriendlyException("My voice will not start on this PC. I can still write my answers.");
-        library = true;
+        lock (libraryGate)
+        {
+            if (library) return;
+            var home = typeof(OfflineTts).Assembly;
+            if (!NativeLibrary.TryLoad("onnxruntime", home, null, out _) || !NativeLibrary.TryLoad("sherpa-onnx-c-api", home, null, out _))
+                throw new FriendlyException("My voice will not start on this PC. I can still write my answers.");
+            library = true;
+        }
     }
 
     public void LoadVoice(string id)
@@ -51,8 +55,13 @@ public sealed class Speech : IDisposable
             var next = new OfflineTts(c);
             try
             {
-                if (next.Generate("Ready.", 1, 0).Samples is not { Length: > 0 })
-                    throw new FriendlyException("My voice did not start. Try again.");
+                var v = Find(id);
+                var warm = next.Generate("Ready.", 1, v.Pack == pack ? v.Number : 0);
+                try
+                {
+                    if (warm.NumSamples <= 0) throw new FriendlyException("My voice did not start. Try again.");
+                }
+                finally { warm.Dispose(); }
             }
             catch { next.Dispose(); throw; }
             tts?.Dispose();
@@ -77,14 +86,24 @@ public sealed class Speech : IDisposable
         }
     }
 
-    /// <summary>Turns one sentence into sound, without the silence at the ends.</summary>
-    public (float[] Samples, int Rate) Say(string text, string voice, double speed)
+    /// <summary>Turns one spoken phrase into sound, without the silence at the ends.</summary>
+    public (float[] Samples, int Rate) Say(string text, string voice, double speed, CancellationToken stop = default)
     {
         lock (speaking)
         {
+            stop.ThrowIfCancellationRequested();
             LoadVoice(voice); var v = Find(voice);
+            stop.ThrowIfCancellationRequested();
             var a = tts!.Generate(text, (float)Math.Clamp(speed, .6, 1.6), v.Pack == loaded ? v.Number : 0);
-            float[] s = a.Samples ?? []; int rate = a.SampleRate, first = Array.FindIndex(s, x => Math.Abs(x) > .01f), last = Array.FindLastIndex(s, x => Math.Abs(x) > .01f);
+            float[] s; int rate;
+            try
+            {
+                stop.ThrowIfCancellationRequested();
+                s = a.Samples ?? [];
+                rate = a.SampleRate;
+            }
+            finally { a.Dispose(); } // release the native buffer as soon as the samples are copied
+            int first = Array.FindIndex(s, x => Math.Abs(x) > .01f), last = Array.FindLastIndex(s, x => Math.Abs(x) > .01f);
             if (first < 0 || rate <= 0) return ([], 24000);
             first = Math.Max(0, first - rate / 50); last = Math.Min(s.Length, last + rate / 8); return (s[first..last], rate);
         }

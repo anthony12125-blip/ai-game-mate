@@ -10,7 +10,7 @@
 
 **My wireless headset sounds bad while I hold the button.** Many Bluetooth headsets drop to phone quality while their microphone is on. Choose another microphone on the **Voice** page.
 
-**Answers are slow.** Pick a smaller, quicker model. With a ChatGPT account, try *Fast lane*. Use one of the quick voices. The **Button** page shows how long the last answer took.
+**Answers are slow.** Open **Button** to see how long it took to start playback or show captions after you released the button. **Input** includes closing the microphone and transcribing your question. **Setup** includes waiting for the screenshot. **AI** measures time to the first phrase. **Voice** includes preparing audio and starting the player. If AI takes the longest, try a quicker model. If voice takes the longest, try a quick voice such as Jasper.
 
 **"The model may not be able to see pictures."** Pick a different model, or turn off *Let me see the screen* on the **Brain** page.
 

@@ -25,7 +25,7 @@ dotnet test tests/GameMate.Tests -c Release --no-restore
 dotnet publish src/GameMate.App -c Release -o out --no-restore
 ```
 
-The reference suite has 52 default checks and two optional live checks. Find `out/AI Game Mate.exe`. Continue at **Verify the finished app**. The source folder also includes `docs/BUILDING.md` with troubleshooting and live-test details.
+The reference suite has 62 default checks and two optional live checks. Find `out/AI Game Mate.exe`. Continue at **Verify the finished app**. The source folder also includes `docs/BUILDING.md` with troubleshooting and live-test details.
 
 ### B. If the folder is empty
 
@@ -91,8 +91,8 @@ Keep the test project on `net10.0`. Link the app's engine and button watcher sou
 
 1. Define a question containing the personality, prompt text and optional JPEG bytes. Give every provider a common interface with asynchronous methods for warm-up, listing models, streaming answer fragments with cancellation, and disposal.
 2. Implement a local loopback server on a free port. Return a model list and two chunks of streaming text followed by `data: [DONE]`. A sample chunk is `data: {"choices":[{"delta":{"content":"Hold the line. "}}]}` with two trailing newlines.
-3. Buffer streamed text until a sentence boundary. Keep decimals, quotations and abbreviations such as “Dr.” together. Strip Markdown. Feed complete sentences into a queue of two, so the next sentence can be synthesized during playback. Test chunk sizes of one, three and hundreds of characters.
-4. Write an engine with five visible states. Start quiet. Use a monotonic clock. On a new press, freeze the chosen service, model, key binding and picture permission. Begin at most one capture and open the mic. After 350 ms, show listening if the mic opened. On release close the mic, discard tap audio, transcribe a hold and request advice. Show looking for a tap, thinking for a hold and talking for each sentence.
+3. Start synthesis on the first complete sentence or a natural pause after three to seven words. If the opening runs longer, send a short phrase at a word boundary. Keep decimals, quotations and abbreviations such as “Dr.” together. Strip Markdown. Synthesize the next phrases during playback with a bounded queue of two. Test chunk sizes of one, three and hundreds of characters.
+4. Write an engine with five visible states. Start quiet. Use a monotonic clock. On a new press, freeze the chosen service, model, key binding and picture permission. Begin at most one capture and open the mic. After 350 ms, show listening if the mic opened. On release start the response timer, close the mic, discard tap audio and transcribe a hold. Await the capture belonging to this press before sending the request. Show looking for a tap, thinking for a hold and talking for each phrase.
 5. A press while busy answering or speaking cancels the old turn and consumes the release. Do not start a new capture, mic session or request. An explicit stop, a changed destination or permission, remapping, a mic test or quitting should also discard a pending press. Recheck permission just before dispatch. Stale workers cannot overwrite a newer turn’s state.
 6. Show a readable error for missing models, no response, stalled streams, failed downloads or unavailable audio. Store history only after a complete answer. A canceled turn must leave the next question usable.
 
@@ -116,7 +116,7 @@ Use WPF with an STA entry point and per-monitor DPI awareness. Use Windows Forms
 - **Input.** Poll the selected key roughly every 12 ms with `GetAsyncKeyState`. For the first XInput controller, poll the digital button mask. Let the game receive the button. In learning mode, wait for release, then read one supported key, middle or side mouse button or digital controller button. Escape cancels. Exclude Windows keys, the two main mouse buttons and analog triggers. Close any open microphone before learning.
 - **Picture.** Identify the monitor containing the foreground window. If permitted, exclude the overlay during capture and restore it in a finally block. Use `CopyFromScreen`, preserve aspect ratio, limit the longest edge to 1,440 pixels and encode JPEG quality 80 in memory. If the capture is black, suggest borderless mode. Allow a spoken question without a picture.
 - **Mic.** Use NAudio `WaveInEvent` at 16 kHz, mono, signed 16-bit PCM with 30 ms buffers. Cap the buffer at 60 seconds. Calculate a level meter. Close the device after release or abort. Keep audio in memory. Send only the locally recognized text to the chosen AI.
-- **Speech.** Load the bundled ONNX runtime and sherpa native library before initializing models. Use CPU inference, two to four threads and separate locks for speech synthesis and recognition. Warm up with a short phrase and silence. Only mark setup complete after both succeed. Offer Retry on failure. Play PCM using `WaveOutEvent` and drive the mouth from playback levels. Force visible captions when synthesis or playback fails, including when captions were turned off.
+- **Speech.** Load the bundled ONNX runtime and sherpa native library before initializing models. Use CPU inference, two to four threads and separate locks for speech synthesis and recognition. Warm up with a short phrase and silence. Only mark setup complete after both succeed. Offer Retry on failure. Use one `WaveOutEvent` per reply. Start playback with the first phrase, keep the device open through pauses and drain the final samples before returning to quiet. Drive the mouth from playback levels. Measure time to the first audio buffer separately from time to the first caption. Force visible captions when synthesis or playback fails, including when captions were turned off.
 
 **Check** no microphone, no speakers, canceled remapping, successful remapping, black screen and disabled pictures. Simulate devices first and verify on Windows later.
 
@@ -204,6 +204,7 @@ An example base instruction for the selected personality follows.
 
 Run the restore, test and publish commands in section A in a clean copy. Compare the results to the following acceptance checks. Use simulated inputs on non-Windows hosts.
 
+- Pause a simulated AI stream after its opening phrase. Check that the player receives audio before the next token arrives and that no words repeat. Delay the screenshot beyond key release and verify the same press still includes it.
 - A second press stops speech without a new screenshot, mic open, AI request or usage charge. A third press works normally.
 - A hold followed by microphone testing, reassignment, Escape, a provider change or a permission change cannot leave the mic open or forward the old picture.
 - Pictures disabled means no capture and no image field. Never send document window captions in the prompt.

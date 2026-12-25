@@ -21,15 +21,11 @@ sealed record Look(string Game, byte[]? Jpeg, bool Black);
 static class ScreenGrabber
 {
     public static int Shots;
+    public static Func<Look>? Capture;
     public static Look Take(bool picture, nint window)
     {
         if (picture) Interlocked.Increment(ref Shots);
+        if (picture && Capture is { } capture) return capture();
         return new("Test game", picture ? [1, 2, 3] : null, false);
     }
-}
-
-sealed class Speaker
-{
-    public Task Play(float[] samples, int rate, double volume, CancellationToken stop)
-        => throw new FriendlyException("No speakers");
 }

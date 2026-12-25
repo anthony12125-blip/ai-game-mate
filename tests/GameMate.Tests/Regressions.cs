@@ -21,6 +21,7 @@ public sealed class Regressions : IDisposable
     public void Dispose()
     {
         Native.Key = 0;
+        ScreenGrabber.Capture = null;
         Environment.SetEnvironmentVariable("AIGAMEMATE_HOME", previous);
         if (Directory.Exists(home)) Directory.Delete(home, true);
     }
@@ -54,6 +55,29 @@ public sealed class Regressions : IDisposable
         await Until(() => e.Mic.Opened);
         Native.Key = 0;
         await Until(() => !e.Mic.Opened);
+    }
+
+    [Fact]
+    public async Task A_quick_tap_waits_for_its_own_screenshot()
+    {
+        using var f = new FakeService(200, "text/event-stream", Reply);
+        await using var e = NewEngine(f);
+        using var release = new ManualResetEventSlim();
+        ScreenGrabber.Capture = () =>
+        {
+            if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+            return new("Test game", [10, 20, 30], false);
+        };
+        try
+        {
+            await Press(e);
+            await Until(() => ScreenGrabber.Shots == 1 && e.Mood == Mood.Looking);
+            Assert.Empty(f.Body);
+        }
+        finally { release.Set(); }
+        await Until(() => e.Captions == "Ready.");
+        Assert.Contains("data:image/jpeg;base64,ChQe", f.Body);
+        Assert.Equal(1, ScreenGrabber.Shots);
     }
 
     [Fact]
@@ -127,10 +151,13 @@ public sealed class Regressions : IDisposable
     [Fact]
     public async Task Speaker_failure_forces_text_even_with_captions_disabled()
     {
-        await using var e = new Engine();
+        var broken = new Speaker(() => throw new FriendlyException("No speakers"));
+        await using var e = new Engine((_, _) => ([0.5f], 16000), broken);
         e.Settings.ShowWords = false;
         using var stop = new CancellationTokenSource();
-        var playing = e.PlayOrShow("Caption", [0.5f], 16000, stop.Token);
+        static async IAsyncEnumerable<string> Reply() { yield return "Caption"; await Task.CompletedTask; }
+        var playing = e.Speak(Reply(), stop.Token);
+        await Until(() => e.Captions == "Caption");
         Assert.Equal("Caption", e.Captions);
         stop.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => playing);
