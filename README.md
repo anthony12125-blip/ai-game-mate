@@ -10,7 +10,11 @@ A little AI friend that floats over your PC game. Press one button and it looks 
 
 Give your coding assistant [the standalone build guide](docs/BUILD-WITH-AI.md). It includes a prompt, a complete feature specification, pinned downloads and tests for a new implementation. If you have this repository, [build the existing source](docs/BUILDING.md) for the same app.
 
+<p align="center"><img src="docs/faces.png" alt="The avatar resting, listening, looking, thinking and talking"></p>
+
 ## Get it
+
+<img src="docs/start-page.png" width="640" alt="The start page with three steps">
 
 1. Download `AI-Game-Mate.exe` from the **Releases** page. There is no installer and nothing else to install.
 2. Open it. Windows may say "Windows protected your PC", because this free app is not signed with a paid certificate. Choose **More info**, then **Run anyway**. You can compare the file with `sha256.txt` first, or build it yourself.
